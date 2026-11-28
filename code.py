@@ -908,7 +908,13 @@ def main():
     log("Dataset: " + json.dumps(stats))
     (out / "dataset_stats.json").write_text(json.dumps(stats, indent=2))
 
-    index = build_cache(root, rows, cache, out, cfg, args.workers)
+    all_trained = all((out / "runs" / run_name(l) / "done.json").exists() for l in cfg["lambdas"])
+    if all_trained and (out / "pair_checks.csv").exists():
+        # Training is finished: the crop cache is only needed for training, so skip it.
+        index = {"bad_pairs": [r["input"] for r in read_csv(out / "pair_checks.csv") if r["status"] != "ok"]}
+        log("All models already trained; skipping the crop cache.")
+    else:
+        index = build_cache(root, rows, cache, out, cfg, args.workers)
     bad = set(index["bad_pairs"])
 
     models = {}
