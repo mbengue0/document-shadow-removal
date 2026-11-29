@@ -8,8 +8,18 @@ version, using real paired photographs from the SD7K dataset. The experiment ask
 > Does adding an edge-preservation term to a reconstruction loss improve document shadow removal
 > while preserving text details?
 
-Status: data pipeline and training code written and checked on synthetic images. No model has
-been trained on real data yet and no results exist. See [PROGRESS.md](PROGRESS.md).
+Status: complete. Three U-Nets trained (L1, and L1 + edge with λ = 7 and 30) and evaluated on 760
+full-resolution test photos of 73 unseen pages. Results: [results/summary_sd7k.md](results/summary_sd7k.md).
+
+| Method | PSNR (dB) | SSIM | Text edge error |
+|---|---|---|---|
+| Shadowed input | 16.17 | 0.9099 | 0.0128 |
+| Classical | 20.77 | 0.9375 | 0.0124 |
+| U-Net, L1 | 26.83 | 0.9589 | 0.0111 |
+| U-Net, L1 + edge (λ = 7) | 27.06 | 0.9635 | 0.0105 |
+| U-Net, L1 + edge (λ = 30) | 27.11 | 0.9680 | 0.0102 |
+
+![metrics](results/fig_metrics_sd7k.png)
 
 ## Data
 

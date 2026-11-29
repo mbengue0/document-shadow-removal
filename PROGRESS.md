@@ -69,5 +69,9 @@ Still to confirm later: the assignment number for the submission file names.
 - [ ] Stage 6: Small validation pilot to fix the edge weights. Then full runs.
 - [ ] Stage 7: Tiled full-page inference, evaluation on SD7K test pages and phone photos, report, final presentation.
 
-## Results
-None yet. No training has been run.
+## Results (28 November 2026)
+- Data: 380 pages; official split leaks 71 of 73 test pages; 646 training photos excluded; 58,320 crops
+  (52,290 train, 5,880 val after 15 misaligned pairs were rejected); 760 test photos of 73 pages.
+- Training: 3 epochs per model, about 14 min/epoch on a Colab T4, one seed.
+- Test (mean over pages): see results/summary_sd7k.md. λ = 30 vs L1: PSNR +0.28 dB [0.16, 0.41],
+  SSIM +0.009 (all 73 pages), text edge error -7.7% (67/73 pages).

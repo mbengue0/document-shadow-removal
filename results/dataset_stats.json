@@ -1,0 +1,22 @@
+{
+  "train": {
+    "rows": 52430,
+    "pages": 276,
+    "photos": 5243
+  },
+  "val": {
+    "rows": 5890,
+    "pages": 31,
+    "photos": 589
+  },
+  "excluded": {
+    "rows": 646,
+    "pages": 71,
+    "photos": 646
+  },
+  "test": {
+    "rows": 760,
+    "pages": 73,
+    "photos": 760
+  }
+}
