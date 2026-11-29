@@ -93,6 +93,7 @@ import cv2  # noqa: E402
 import matplotlib  # noqa: E402
 
 matplotlib.use("Agg")
+import matplotlib.ticker  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
@@ -772,6 +773,7 @@ def fig_training(out_dir, lambdas):
     ax[1].set(title="Validation edge error (lower is better)", xlabel="epoch")
     for a in ax:
         a.grid(alpha=0.3)
+        a.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True))
     ax[0].legend()
     fig.tight_layout()
     fig.savefig(out_dir / "fig_training_curves.png", dpi=150)
