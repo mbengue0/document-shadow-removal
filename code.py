@@ -61,6 +61,14 @@ References
 # ----------------------------------------------------------------------------------------
 # 0. Setup
 # ----------------------------------------------------------------------------------------
+import os as _os
+import sys as _sys
+
+# This file is named code.py, like Python's standard "code" module (imported by PyTorch via pdb).
+# Remove this folder from the import path so that "import code" always finds the standard module.
+_HERE_DIR = _os.path.dirname(_os.path.abspath(__file__))
+_sys.path[:] = [p for p in _sys.path if _os.path.abspath(p or _os.getcwd()) != _HERE_DIR]
+
 import argparse
 import csv
 import hashlib
