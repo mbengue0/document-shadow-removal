@@ -874,7 +874,7 @@ def load_trained(path):
     return m.eval()
 
 
-def dashboard(out, cfg, max_side=3700):
+def dashboard(out, cfg, max_side=3700, wrap=None):
     """Local web page: upload a shadowed document photo and compare the classical method with
     the trained U-Nets; a second tab shows the experiment's results and figures."""
     os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")  # works offline
@@ -908,6 +908,9 @@ def dashboard(out, cfg, max_side=3700):
         cls = classical_correct(a, classical["kernel"], classical["paper"])
         Image.fromarray(unet).save(out / "dashboard_last_output.png")
         return cls, unet, f"{a.shape[1]} × {a.shape[0]} pixels, U-Net time {secs:.1f} s on {device.type.upper()}."
+
+    if wrap is not None:  # e.g. Hugging Face ZeroGPU: run each request on a GPU
+        run = wrap(run)
 
     summary = out / "summary_sd7k.md"
     with gr.Blocks(title="Document shadow removal", analytics_enabled=False) as demo:
