@@ -10,9 +10,9 @@ Data (needed once)
     Download SD7K.zip from the official SD7K link (OneDrive, listed at
     https://github.com/CXH-Research/DocShadow-SD7K):
         https://1drv.ms/u/s!Avp0JjwC1wv5jhx6TxHfjlL4BMuA?e=GFTcze
-    and unzip it into a folder named "data" next to this file, so that these folders exist:
-        data/train/input   data/train/target   data/test/input   data/test/target
-    (data/SD7K/train/... also works). Nothing in the code needs to be changed.
+    and unzip it next to this file (into a folder named "data", or directly here: SD7K/train/...,
+    data/train/..., or train/... all work). The link is also in data_link.txt.
+    Nothing in the code needs to be changed.
 
 What this single file does (run:  python code.py)
     1. Finds the SD7K dataset in ./data.
@@ -166,14 +166,15 @@ def find_sd7k(data_dir):
 
 
 def ensure_data(data_dir):
-    root = find_sd7k(data_dir)
+    # Look in the given folder first, then next to this file (e.g. SD7K.zip unzipped right here).
+    root = find_sd7k(data_dir) or (find_sd7k(HERE) if data_dir == HERE / "data" else None)
     if root:
         return root
     if not DATA_ZIP_URL:
         sys.exit(f"SD7K not found under {data_dir}.\nDownload SD7K.zip from the official link "
                  "https://1drv.ms/u/s!Avp0JjwC1wv5jhx6TxHfjlL4BMuA?e=GFTcze "
-                 "(see https://github.com/CXH-Research/DocShadow-SD7K) and unzip it into that folder, "
-                 "so that train/input, train/target, test/input and test/target exist. Then run again.")
+                 "(see https://github.com/CXH-Research/DocShadow-SD7K; the link is also in data_link.txt) and unzip it "
+                 "next to code.py. Then run again.")
     _ensure("gdown")
     import gdown
     data_dir.mkdir(parents=True, exist_ok=True)
