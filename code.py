@@ -39,6 +39,7 @@ Useful options
                                       everything works; its numbers are NOT results
     python code.py --data PATH        folder that contains SD7K/train and SD7K/test
     python code.py --out PATH         where checkpoints, results and figures are written
+    python code.py --dashboard        interactive demo: upload a shadowed photo, see the result
 
 PHONE PHOTOS (optional): put paired photos in <data>/phone/input and <data>/phone/target
 (same file names) and unpaired photos in <data>/phone/unpaired. They are used for testing
@@ -859,6 +860,85 @@ def phone_eval(data_root, models, classical, out_dir, cfg, device, methods):
             "(order: input, classical, " + ", ".join(models) + ")")
 
 
+
+# ----------------------------------------------------------------------------------------
+# 11. Dashboard (python code.py --dashboard)
+# ----------------------------------------------------------------------------------------
+def load_trained(path):
+    """Load a best.pt checkpoint; the U-Net size is read from the weights."""
+    sd = torch.load(path, map_location="cpu", weights_only=False)["model"]
+    base = sd["down.0.0.weight"].shape[0]
+    depth = len({k.split(".")[1] for k in sd if k.startswith("down.")}) - 1
+    m = UNet(base, depth)
+    m.load_state_dict(sd)
+    return m.eval()
+
+
+def dashboard(out, cfg, max_side=3700):
+    """Local web page: upload a shadowed document photo and compare the classical method with
+    the trained U-Nets; a second tab shows the experiment's results and figures."""
+    os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")  # works offline
+    _ensure("gradio")
+    import gradio as gr
+    from PIL import ImageOps
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    models = {}
+    for lam in cfg["lambdas"][::-1]:
+        p = out / "runs" / run_name(lam) / "best.pt"
+        if p.exists():
+            models[label(run_name(lam))] = load_trained(p).to(device)
+    if not models:
+        sys.exit(f"No trained models found in {out / 'runs'}. Run  python code.py  first (or put the "
+                 "best.pt files in outputs/runs/<model>/best.pt).")
+    cp = out / "classical_params.json"
+    classical = json.loads(cp.read_text()) if cp.exists() else {"kernel": 81, "paper": [0.867, 0.835, 0.835]}
+    log(f"Dashboard: {len(models)} model(s) on {device}: {', '.join(models)}")
+
+    def run(img, model_name):
+        if img is None:
+            return None, None, ""
+        im = ImageOps.exif_transpose(img).convert("RGB")  # phone photos: apply the camera rotation
+        if max(im.size) > max_side:  # same scale as the SD7K training photos
+            im.thumbnail((max_side, max_side), Image.LANCZOS)
+        a = np.array(im)
+        t0 = time.time()
+        unet = to_u8(restore_page(models[model_name], a, device, cfg["tile"], cfg["tile_overlap"]))
+        secs = time.time() - t0
+        cls = classical_correct(a, classical["kernel"], classical["paper"])
+        Image.fromarray(unet).save(out / "dashboard_last_output.png")
+        return cls, unet, f"{a.shape[1]} × {a.shape[0]} pixels, U-Net time {secs:.1f} s on {device.type.upper()}."
+
+    summary = out / "summary_sd7k.md"
+    with gr.Blocks(title="Document shadow removal", analytics_enabled=False) as demo:
+        gr.Markdown("# Document shadow removal with text preservation\n"
+                    "CS-4212 final project · Mouhamadou Mbengue")
+        with gr.Tab("Try it"):
+            gr.Markdown("Upload a photo of a document with a shadow (for example from your phone).")
+            with gr.Row():
+                inp = gr.Image(type="pil", label="Shadowed photo", height=420)
+                with gr.Column():
+                    choice = gr.Dropdown(list(models), value=list(models)[0], label="Model")
+                    btn = gr.Button("Remove shadow", variant="primary")
+                    info = gr.Markdown()
+            with gr.Row():
+                o1 = gr.Image(label="Classical method", height=420)
+                o2 = gr.Image(label="U-Net output", height=420)
+            btn.click(run, [inp, choice], [o1, o2, info])
+        with gr.Tab("Results"):
+            gr.Markdown(summary.read_text() if summary.exists() else "No results yet: run  python code.py  first.")
+            stats = out / "dataset_stats.json"
+            if stats.exists():
+                st = json.loads(stats.read_text())
+                gr.Markdown("**Data (split by page):** " + ", ".join(
+                    f"{k}: {v['pages']} pages, {v['photos']} photos, {v['rows']} rows" for k, v in st.items()))
+            for f, cap in [("fig_metrics_sd7k.png", "Test metrics with 95% intervals"),
+                           ("fig_training_curves.png", "Validation curves"),
+                           ("fig_examples_sd7k.png", "Test examples")]:
+                if (out / f).exists():
+                    gr.Image(str(out / f), label=cap)
+    demo.launch(inbrowser=True)
+
 # ----------------------------------------------------------------------------------------
 # Main
 # ----------------------------------------------------------------------------------------
@@ -871,6 +951,7 @@ def main():
     ap.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 2))
     ap.add_argument("--epochs", type=int, default=None)
     ap.add_argument("--quick", action="store_true", help="tiny end-to-end check; numbers are not results")
+    ap.add_argument("--dashboard", action="store_true", help="open the interactive demo (needs trained models)")
     args = ap.parse_args()
 
     cfg = dict(CONFIG)
@@ -878,6 +959,8 @@ def main():
         cfg["epochs"] = args.epochs
     out = args.out / ("quick" if args.quick else "")
     out.mkdir(parents=True, exist_ok=True)
+    if args.dashboard:
+        return dashboard(out, cfg)
     cache = args.cache or out / "cache"
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     set_seed(cfg["seed"])
