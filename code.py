@@ -11,7 +11,7 @@ Data (needed once)
     https://github.com/CXH-Research/DocShadow-SD7K):
         https://1drv.ms/u/s!Avp0JjwC1wv5jhx6TxHfjlL4BMuA?e=GFTcze
     and unzip it next to this file (into a folder named "data", or directly here: SD7K/train/...,
-    data/train/..., or train/... all work). The link is also in data_link.txt.
+    data/train/..., or train/... all work). The link is also on the first line of dataset.csv.
     Nothing in the code needs to be changed.
 
 What this single file does (run:  python code.py)
@@ -30,9 +30,17 @@ What this single file does (run:  python code.py)
        intervals, and draws the figures.
     7. Optional: evaluates phone photos placed in <data>/phone (see PHONE PHOTOS below).
 
-Requirements: Python 3.10+, torch, numpy, pillow, opencv-python-headless, matplotlib.
-Missing packages are installed automatically. A CUDA GPU is strongly recommended for
-training (about 40 minutes per condition on a Colab T4); evaluation also runs on CPU, slowly.
+Requirements: Python 3.10+, torch, numpy, pillow, opencv-python-headless, matplotlib
+(see requirements.txt; missing packages are also installed automatically).
+
+Run time
+    With a CUDA GPU (e.g. NVIDIA T4): everything runs, including training, in about 3.5 hours
+    (data checks and crops 50 min, 3 trainings 2 h, evaluation of 760 full photos 40 min).
+    Without a GPU, training would take several days, so code.py downloads the three trained
+    models used in the report (published at huggingface.co/spaces/mbengue0/document-shadow-removal)
+    and runs all the other steps; evaluation on a CPU takes several hours.
+    Options: --train-on-cpu (train anyway), --use-published (skip training on a GPU too).
+    At the end, the results of the run are printed next to the values stated in the report.
 
 Useful options
     python code.py --quick            small end-to-end run (a few minutes) to check that
@@ -182,7 +190,7 @@ def ensure_data(data_dir):
     if not DATA_ZIP_URL:
         sys.exit(f"SD7K not found under {data_dir}.\nDownload SD7K.zip from the official link "
                  "https://1drv.ms/u/s!Avp0JjwC1wv5jhx6TxHfjlL4BMuA?e=GFTcze "
-                 "(see https://github.com/CXH-Research/DocShadow-SD7K; the link is also in data_link.txt) and unzip it "
+                 "(see https://github.com/CXH-Research/DocShadow-SD7K; the link is also on the first line of dataset.csv) and unzip it "
                  "next to code.py. Then run again.")
     _ensure("gdown")
     import gdown
@@ -289,22 +297,31 @@ def build_dataset_csv(root, pairs, path, cfg, workers):
     for i, r in enumerate(rows):
         r["row_id"] = i
     write_csv(path, rows, ["row_id", "split", "unit", "page", "input", "target", "x", "y", "size",
-                           "width", "height", "target_std", "official_split"])
+                           "width", "height", "target_std", "official_split"], comment=DATASET_NOTE)
     log(f"Wrote {path} ({len(rows)} rows)")
     return rows
 
 
-def write_csv(path, rows, fields):
+DATASET_NOTE = ("# SD7K images (about 9 GB) are not included. Download SD7K.zip from the official link "
+                "https://1drv.ms/u/s!Avp0JjwC1wv5jhx6TxHfjlL4BMuA?e=GFTcze "
+                "(listed at https://github.com/CXH-Research/DocShadow-SD7K) and unzip it next to code.py, "
+                "then run: python code.py. Paths below are relative to the unzipped SD7K folder.")
+
+
+def write_csv(path, rows, fields, comment=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="") as f:
+        if comment:
+            f.write(comment + "\n")
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
 
 
 def read_csv(path):
+    """Read a CSV file; lines starting with '#' (such as the data link in dataset.csv) are skipped."""
     with open(path, newline="") as f:
-        return list(csv.DictReader(f))
+        return list(csv.DictReader(line for line in f if not line.startswith("#")))
 
 
 # ----------------------------------------------------------------------------------------
@@ -340,23 +357,25 @@ def _pair_pass(job):
     return inp_rel, "ok", xa, xb, dx, dy
 
 
-def build_cache(root, rows, cache_dir, out_dir, cfg, workers):
-    """Check every pair; copy the crops of good pairs into memory-mapped arrays."""
+def build_cache(root, rows, cache_dir, out_dir, cfg, workers, store_crops=True):
+    """Check every pair (decoding, size, alignment); copy the crops of good pairs into
+    memory-mapped arrays. With store_crops=False only the checks are run (no training needed)."""
     done = cache_dir / "cache_index.json"
-    if done.exists():
+    if store_crops and done.exists():
         return json.loads(done.read_text())
-    cache_dir.mkdir(parents=True, exist_ok=True)
     size = cfg["crop_size"]
     by_pair = defaultdict(list)
     for r in rows:
         if r["split"] in ("train", "val", "test"):
             by_pair[(r["input"], r["target"])].append(r)
-    n_crops = sum(1 for r in rows if r["unit"] == "crop")
-    X = np.lib.format.open_memmap(cache_dir / "inputs.npy", "w+", np.uint8, (n_crops, size, size, 3))
-    Y = np.lib.format.open_memmap(cache_dir / "targets.npy", "w+", np.uint8, (n_crops, size, size, 3))
-    jobs = [(root, i, t, [(int(r["x"]), int(r["y"])) for r in rs if r["unit"] == "crop"], size)
+    n_crops = sum(1 for r in rows if r["unit"] == "crop") if store_crops else 0
+    if store_crops:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        X = np.lib.format.open_memmap(cache_dir / "inputs.npy", "w+", np.uint8, (n_crops, size, size, 3))
+        Y = np.lib.format.open_memmap(cache_dir / "targets.npy", "w+", np.uint8, (n_crops, size, size, 3))
+    jobs = [(root, i, t, [(int(r["x"]), int(r["y"])) for r in rs if r["unit"] == "crop"] if store_crops else [], size)
             for (i, t), rs in by_pair.items()]
-    log(f"Pass 2/2: checking {len(jobs)} pairs and caching {n_crops} crops ...")
+    log(f"Pass 2/2: checking {len(jobs)} pairs" + (f" and caching {n_crops} crops ..." if store_crops else " ..."))
     checks, index, k = [], {"train": [], "val": []}, 0
     crop_rows = {r["input"]: [c for c in by_pair[(r["input"], r["target"])] if c["unit"] == "crop"] for r in rows}
     with Pool(workers) as pool:
@@ -372,13 +391,14 @@ def build_cache(root, rows, cache_dir, out_dir, cfg, workers):
                     k += 1
             if (j + 1) % 500 == 0:
                 log(f"  {j + 1}/{len(jobs)} pairs")
-    X.flush()
-    Y.flush()
     write_csv(out_dir / "pair_checks.csv", checks, ["input", "status", "shift_x", "shift_y"])
     bad = {c["input"] for c in checks if c["status"] != "ok"}
     index["bad_pairs"] = sorted(bad)
     index["n_filled"] = k
-    done.write_text(json.dumps(index))
+    if store_crops:
+        X.flush()
+        Y.flush()
+        done.write_text(json.dumps(index))
     log(f"Pair checks: {len(checks) - len(bad)} ok, {len(bad)} rejected (see pair_checks.csv)")
     return index
 
@@ -506,6 +526,45 @@ def use_amp(device):
     """Mixed precision only on GPUs with fast float16 (compute capability >= 7.0, e.g. T4).
     Older cards (e.g. Quadro P1000) are much slower in float16, so they use float32."""
     return device.type == "cuda" and torch.cuda.get_device_capability(device)[0] >= 7
+
+
+# The three trained models used in the report (published on the project's Hugging Face Space).
+PUBLISHED_WEIGHTS = "https://huggingface.co/spaces/mbengue0/document-shadow-removal/resolve/main/{}"
+PUBLISHED_FILES = {"unet_l1": "best_l1.pt", "unet_l1_edge7": "best_edge7.pt", "unet_l1_edge30": "best_edge30.pt"}
+
+# Test results stated in the report (mean over 73 pages), printed next to this run's results.
+REPORTED = {"input": (16.17, 0.9099, 0.1307, 0.0128), "classical": (20.77, 0.9375, 0.0778, 0.0124),
+            "unet_l1": (26.83, 0.9589, 0.0348, 0.0111), "unet_l1_edge7": (27.06, 0.9635, 0.0341, 0.0105),
+            "unet_l1_edge30": (27.11, 0.9680, 0.0342, 0.0102)}
+
+
+PUBLISHED_HISTORY = {  # training logs of the published models (epoch, train_l1, train_edge, val_l1, val_edge, val_psnr)
+    'unet_l1': [(1, 0.06009, 0.00528, 0.04879, 0.00499, 21.674), (2, 0.04575, 0.005, 0.04192, 0.00479, 23.015), (3, 0.04044, 0.00493, 0.0398, 0.0048, 23.658)],
+    'unet_l1_edge7': [(1, 0.05971, 0.00465, 0.04849, 0.00435, 22.001), (2, 0.04559, 0.00442, 0.04021, 0.00422, 23.662), (3, 0.03973, 0.00435, 0.03868, 0.00421, 24.003)],
+    'unet_l1_edge30': [(1, 0.05955, 0.00442, 0.04755, 0.00412, 22.131), (2, 0.04535, 0.00421, 0.0413, 0.00403, 23.461), (3, 0.03933, 0.00414, 0.03814, 0.004, 24.08)],
+}
+
+
+def download_published_weights(out, lambdas):
+    """Download the report's trained models instead of training (used when there is no GPU)."""
+    import urllib.request
+    for lam in lambdas:
+        name = run_name(lam)
+        rdir = out / "runs" / name
+        rdir.mkdir(parents=True, exist_ok=True)
+        if not (rdir / "best.pt").exists():
+            url = PUBLISHED_WEIGHTS.format(PUBLISHED_FILES[name])
+            log(f"Downloading trained model {name} from {url}")
+            tmp = rdir / "best.pt.part"
+            urllib.request.urlretrieve(url, tmp)
+            tmp.replace(rdir / "best.pt")
+        if not (rdir / "history.csv").exists():  # training log of that model, for the training-curve figure
+            write_csv(rdir / "history.csv",
+                      [dict(zip(["epoch", "train_l1", "train_edge", "val_l1", "val_edge", "val_psnr"], h))
+                       for h in PUBLISHED_HISTORY[name]],
+                      ["epoch", "train_l1", "train_edge", "val_l1", "val_edge", "val_psnr"])
+        if not (rdir / "done.json").exists():
+            (rdir / "done.json").write_text(json.dumps({"source": "published weights (trained for the report)"}))
 
 
 def run_name(lam):
@@ -705,7 +764,9 @@ def evaluate(root, pages, models, classical, out_dir, cfg, device, tag="sd7k", s
                                 **{k: to_u8(p) for k, p in preds.items()})
         if (n + 1) % 20 == 0 or n + 1 == len(pages):
             write_csv(path, rows, fields)
-            log(f"evaluated {n + 1}/{len(pages)} photos ({(time.time() - t0) / 60:.1f} min)")
+            el = (time.time() - t0) / 60
+            log(f"evaluated {n + 1}/{len(pages)} photos ({el:.1f} min, about "
+                f"{el / (n + 1) * (len(pages) - n - 1):.0f} min left)")
     write_csv(path, rows, fields)
     return rows
 
@@ -963,6 +1024,8 @@ def main():
     ap.add_argument("--epochs", type=int, default=None)
     ap.add_argument("--quick", action="store_true", help="tiny end-to-end check; numbers are not results")
     ap.add_argument("--dashboard", action="store_true", help="open the interactive demo (needs trained models)")
+    ap.add_argument("--train-on-cpu", action="store_true", help="train even without a GPU (takes days)")
+    ap.add_argument("--use-published", action="store_true", help="skip training: download the report's trained models")
     args = ap.parse_args()
 
     cfg = dict(CONFIG)
@@ -1005,13 +1068,21 @@ def main():
     log("Dataset: " + json.dumps(stats))
     (out / "dataset_stats.json").write_text(json.dumps(stats, indent=2))
 
+    # Training the three U-Nets takes about 2 hours on a GPU (NVIDIA T4) but several days on a CPU.
+    # Without a GPU, the report's trained models are downloaded instead, and everything else
+    # (data checks, classical baseline, evaluation, figures) runs as usual.
+    if not args.quick and (args.use_published or (device.type == "cpu" and not args.train_on_cpu)):
+        if device.type == "cpu":
+            log("WARNING: no CUDA GPU found. Training would take several days on a CPU, so the trained models "
+                "used in the report are downloaded instead (use --train-on-cpu to train anyway).")
+        download_published_weights(out, cfg["lambdas"])
     all_trained = all((out / "runs" / run_name(l) / "done.json").exists() for l in cfg["lambdas"])
     if all_trained and (out / "pair_checks.csv").exists():
-        # Training is finished: the crop cache is only needed for training, so skip it.
         index = {"bad_pairs": [r["input"] for r in read_csv(out / "pair_checks.csv") if r["status"] != "ok"]}
-        log("All models already trained; skipping the crop cache.")
+        log("All models already trained; pair checks already done.")
     else:
-        index = build_cache(root, rows, cache, out, cfg, args.workers)
+        # data cleaning: check every pair; the crops are cached only if training is needed
+        index = build_cache(root, rows, cache, out, cfg, args.workers, store_crops=not all_trained)
     bad = set(index["bad_pairs"])
 
     models = {}
@@ -1038,6 +1109,14 @@ def main():
     fig_metrics(summary, methods, out, "sd7k")
     fig_examples(out, methods, "sd7k")
     phone_eval(root, models, classical, out, cfg, device, methods)
+    if not args.quick:
+        print("\nThis run compared with the report (PSNR / SSIM / L1 / text edge error, mean over pages):")
+        for m in methods:
+            now = tuple(summary["methods"][m][q]["mean"] for q in ("psnr", "ssim", "l1", "text_edge_err"))
+            print(f"  {m:16s} this run: {now[0]:6.2f} {now[1]:.4f} {now[2]:.4f} {now[3]:.4f}   "
+                  f"report: {REPORTED[m][0]:6.2f} {REPORTED[m][1]:.4f} {REPORTED[m][2]:.4f} {REPORTED[m][3]:.4f}")
+        print("Retraining on a GPU gives values within small random variation of the report; with the "
+              "downloaded models the values match the report.", flush=True)
     log(f"Done. Results, figures and checkpoints are in {out}")
 
 

@@ -1,3 +1,7 @@
 numpy
-Pillow
+pillow
+opencv-python-headless
+matplotlib
 torch
+# optional, only for: python code.py --dashboard
+gradio
